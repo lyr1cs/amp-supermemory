@@ -19,6 +19,14 @@ export class ApiError extends SafeError {
 	}
 }
 
+/** The connection failed before any answer. Only the error's code is kept, never its message. */
+export class NetworkError extends SafeError {
+	constructor(error: unknown) {
+		const code = String((error as { code?: unknown })?.code ?? (error as Error)?.name ?? '')
+		super(`Supermemory could not be reached${/^[A-Za-z_]{1,40}$/.test(code) ? ` (${code})` : ''}`)
+	}
+}
+
 /** The server answered, and will not take this content however often it is sent. */
 export class RejectedError extends SafeError {}
 
@@ -26,6 +34,20 @@ export class Supermemory {
 	constructor(private readonly config: Pick<Config, 'baseUrl'> & { apiKey: string }) {}
 
 	private async request(method: string, namespace: string, route: string, body: unknown, timeoutMs: number) {
+		const signal = AbortSignal.timeout(timeoutMs)
+		try {
+			return await this.attempt(method, namespace, route, body, signal)
+		} catch (error) {
+			// A dropped connection is usually gone on the next try. Timeouts and answers are final.
+			if (error instanceof SafeError || signal.aborted) throw error
+			await new Promise((resolve) => setTimeout(resolve, 300))
+			return await this.attempt(method, namespace, route, body, signal).catch((again) => {
+				throw again instanceof SafeError || signal.aborted ? again : new NetworkError(again)
+			})
+		}
+	}
+
+	private async attempt(method: string, namespace: string, route: string, body: unknown, signal: AbortSignal) {
 		const response = await fetch(`${this.config.baseUrl}/ns/${encodeURIComponent(namespace)}/${route}`, {
 			method,
 			headers: {
@@ -35,7 +57,7 @@ export class Supermemory {
 			},
 			body: JSON.stringify(body),
 			redirect: 'error',
-			signal: AbortSignal.timeout(timeoutMs),
+			signal,
 		})
 		// The error body can echo the request, so only the status is reported.
 		if (!response.ok) throw new ApiError(response.status)

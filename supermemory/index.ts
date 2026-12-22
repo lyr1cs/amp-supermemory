@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import type { PluginAPI, PluginToolDefinition } from '@ampcode/plugin'
-import { Supermemory, type Fact } from './lib/api'
+import { ApiError, Supermemory, type Fact } from './lib/api'
 import { Outbox, Transcript, type Destination, type Send } from './lib/capture'
 import { loadConfig, SafeError } from './lib/config'
 import { resolveProject, type Project } from './lib/namespace'
@@ -53,6 +53,8 @@ export default function supermemory(amp: PluginAPI) {
 	)
 	const threads = new Map<string, ThreadState>()
 	const warned = new Set<string>()
+	const failures = new Map<string, number>()
+	const recovered = (operation: string) => (warned.delete(operation), failures.delete(operation))
 	let project: Promise<Project> | null = null
 
 	function threadState(id: string): ThreadState {
@@ -94,10 +96,17 @@ export default function supermemory(amp: PluginAPI) {
 		return pending
 	}
 
-	/** Tells the user about a problem once, until the same operation works again. Never blocks. */
-	function warn(operation: string, detail: string, ctx: { ui: { notify(message: string): Promise<void> } }) {
+	/**
+	 * Tells the user about a problem once, until the same operation works again. Never blocks.
+	 * A timeout or a dropped connection usually passes by itself and costs nothing, because recall
+	 * is optional and saves are retried: the user hears of it only when it happens three times running.
+	 */
+	function warn(operation: string, detail: string, ctx: { ui: { notify(message: string): Promise<void> } }, error?: unknown) {
 		amp.logger.log(`${operation} failed: ${detail}`)
-		if (warned.has(operation)) return
+		const passing = error !== undefined && !(error instanceof ApiError)
+		const count = (failures.get(operation) ?? 0) + 1
+		failures.set(operation, count)
+		if (warned.has(operation) || (passing && count < 3)) return
 		warned.add(operation)
 		void ctx.ui.notify(`Supermemory ${operation} failed: ${detail}`).catch(() => {})
 	}
@@ -142,8 +151,8 @@ export default function supermemory(amp: PluginAPI) {
 			}
 
 			const failed = [profile, matches].find((result) => result.status === 'rejected')
-			if (failed) warn('recall', describe(failed.reason), ctx)
-			else warned.delete('recall')
+			if (failed) warn('recall', describe(failed.reason), ctx, failed.reason)
+			else recovered('recall')
 
 			let content = formatRecall({ namespace, stable, recent, matches: found })
 			const nothingMatched = searching && matches.status === 'fulfilled' && matches.value.length === 0
@@ -154,7 +163,7 @@ export default function supermemory(amp: PluginAPI) {
 			amp.logger.log(`recalled ${stable.length + recent.length + found.length} memories`)
 			return content ? { message: { content, display: config.showRecall } } : {}
 		} catch (error) {
-			warn('recall', describe(error), ctx)
+			warn('recall', describe(error), ctx, error)
 			return {}
 		}
 	})
@@ -187,9 +196,9 @@ export default function supermemory(amp: PluginAPI) {
 				state.upload = flushed.then(() => {}, () => {})
 				const rejected = await flushed
 				if (rejected > 0) warn('save', `the server refused ${rejected} turn(s), which were skipped`, ctx)
-				else if (dropped === 0) warned.delete('save')
+				else if (dropped === 0) recovered('save')
 			} catch (error) {
-				warn('save', `${describe(error)}; it will be retried after the next turn`, ctx)
+				warn('save', `${describe(error)}; it will be retried after the next turn`, ctx, error)
 			}
 		})()
 		await within(save, SAVE_WAIT_MS).catch(() => {})

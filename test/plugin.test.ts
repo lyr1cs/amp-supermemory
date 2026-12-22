@@ -300,7 +300,8 @@ test('malformed keys and unsafe URLs turn memory off without being shown', async
 test('a redirect is not followed and its URL is not shown', async () => {
 	const p = setup(() => Response.redirect('http://127.0.0.1:1/?leak=1', 307))
 	await p.start(LONG)
-	expect(p.notices).toEqual(['Supermemory recall failed: Supermemory could not be reached'])
+	expect(p.logs.filter((line) => line.includes('failed'))).toHaveLength(1)
+	expect(p.logs.join() + p.notices.join()).not.toMatch(/leak|127\.0\.0\.1:1/)
 })
 
 test('without a key it asks once and makes no requests', async () => {
@@ -386,4 +387,55 @@ test('the canned Ship prompt is not searched', async () => {
 	const p = setup()
 	expect(await p.start(LONG, 'T-1', { changesWorkflow: 'ship' })).toEqual({})
 	expect(api.calls).toHaveLength(0)
+})
+
+/** A server that drops its first `drops` connections, then answers every request the same way. */
+function flakyServer(drops: number) {
+	let connections = 0
+	const body = JSON.stringify({ results: [], profile: {}, id: 'd', status: 'queued' })
+	const server = Bun.listen({
+		hostname: '127.0.0.1',
+		port: 0,
+		socket: {
+			open(socket) {
+				if (++connections <= drops) socket.end()
+			},
+			data(socket) {
+				socket.end(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`)
+			},
+		},
+	})
+	return { url: `http://127.0.0.1:${server.port}`, connections: () => connections, stop: () => server.stop(true) }
+}
+
+test('a dropped connection is retried once, without telling the user', async () => {
+	const server = flakyServer(1)
+	try {
+		const p = load({ SUPERMEMORY_API_KEY: 'k', SUPERMEMORY_API_URL: server.url, SUPERMEMORY_REPO_TAG: 'ns', SUPERMEMORY_RECALL: 'false' })
+		await p.end([user('1', 'kept')])
+		expect(server.connections()).toBe(2)
+		expect(p.notices).toEqual([])
+		expect(p.logs.filter((line) => line.includes('failed'))).toEqual([])
+		expect(files(p.cache)).toEqual([])
+	} finally {
+		server.stop()
+	}
+})
+
+test('a failure that passes is logged; the user hears of it the third time running', async () => {
+	const server = flakyServer(1000)
+	try {
+		const p = load({ SUPERMEMORY_API_KEY: 'k', SUPERMEMORY_API_URL: server.url, SUPERMEMORY_REPO_TAG: 'ns', SUPERMEMORY_RECALL: 'false' })
+		await p.end([user('1', 'one')])
+		await p.end([user('2', 'two')])
+		expect(p.notices).toEqual([])
+		expect(p.logs).toHaveLength(2)
+		expect(p.logs[0]).toMatch(/^save failed: Supermemory could not be reached \(\w+\); it will be retried/)
+		await p.end([user('3', 'three')])
+		await p.end([user('4', 'four')])
+		expect(p.notices).toHaveLength(1)
+		expect(JSON.parse(readFileSync(path.join(unsent(p.cache), files(p.cache)[0]!), 'utf8')).turns).toHaveLength(4)
+	} finally {
+		server.stop()
+	}
 })
