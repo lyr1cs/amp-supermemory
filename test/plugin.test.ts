@@ -100,7 +100,7 @@ test('injected memory, private blocks, tools and secrets are not uploaded', asyn
 		{ role: 'assistant', id: '2', content: [{ type: 'thinking', thinking: 'hmm' }, { type: 'text', text: 'done' }] },
 	])
 	await p.end([
-		user('4', 'next'),
+		user('4', 'next\n<rtk>\nShell commands run through rtk here.\n</rtk>'),
 		assistant('5', 'answer\n\n<suggested-replies>\n**Ask more?**\n</suggested-replies>'),
 		{ role: 'info', id: '3', content: [{ type: 'text', text: 'info note' }] },
 	])

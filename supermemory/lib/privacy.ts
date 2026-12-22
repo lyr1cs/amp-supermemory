@@ -86,11 +86,11 @@ export function redactSecrets(text: string): string {
 }
 
 /**
- * Removes memory this plugin injected, so recalled facts are not saved again as new ones, and the
- * reply suggestions Amp appends to an answer.
+ * Removes memory this plugin injected, so recalled facts are not saved again as new ones, the
+ * reply suggestions Amp appends to an answer, and the note the RTK plugin adds to a prompt.
  */
 export function stripInjected(text: string): string {
-	for (const tag of ['supermemory-recall', 'supermemory-context', 'suggested-replies']) {
+	for (const tag of ['supermemory-recall', 'supermemory-context', 'suggested-replies', 'rtk']) {
 		let result = ''
 		let position = 0
 		for (;;) {
