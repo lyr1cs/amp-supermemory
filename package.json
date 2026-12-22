@@ -1,0 +1,17 @@
+{
+  "name": "amp-supermemory",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@ampcode/plugin": "^0.0.0-20261222001122-g1b25792",
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  },
+  "private": true,
+  "description": "Supermemory plugin for Amp: automatic recall and capture through the v5 API",
+  "license": "MIT"
+}
