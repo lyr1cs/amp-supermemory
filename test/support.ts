@@ -51,7 +51,8 @@ export function load(env: Record<string, string | undefined>, root: string | nul
 	const ctx = { ui: { notify: async (message: string) => void notices.push(message) } }
 	const saved = { ...process.env }
 	for (const key of Object.keys(process.env)) if (key.startsWith('SUPERMEMORY_')) delete process.env[key]
-	Object.assign(process.env, env)
+	// The real Amp CLI would answer with the developer's own key.
+	Object.assign(process.env, { SUPERMEMORY_AMP_ACCOUNT: 'off' }, env)
 	plugin({
 		logger: { log: (...args: unknown[]) => void logs.push(args.join(' ')) },
 		system: { workspaceRoot: root && pathToFileURL(root), cacheDirectory: cache },
@@ -62,7 +63,7 @@ export function load(env: Record<string, string | undefined>, root: string | nul
 		registerTool: (tool: any) => void (tools[tool.name] = tool),
 		registerCommand: (id: string, _: unknown, handler: any) => void (commands[id] = handler),
 	} as any)
-	for (const key of Object.keys(env)) delete process.env[key]
+	for (const key of ['SUPERMEMORY_AMP_ACCOUNT', ...Object.keys(env)]) delete process.env[key]
 	Object.assign(process.env, saved)
 	const thread = { id: 'T-1' }
 	return {

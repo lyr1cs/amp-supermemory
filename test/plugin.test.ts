@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
-import { readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import { resolveProject } from '../supermemory/lib/namespace'
 import { assistant, load, memory, mockApi, user, type Call } from './support'
@@ -439,3 +439,69 @@ test('a failure that passes is logged; the user hears of it the third time runni
 		server.stop()
 	}
 })
+
+/** Puts a stand-in `amp` first on PATH. It records its arguments. */
+function fakeAmp(script: string) {
+	const dir = mkdtempSync(path.join(tmpdir(), 'amp-sm-cli-'))
+	writeFileSync(path.join(dir, 'amp'), `#!/bin/sh\necho "$*" >> ${dir}/calls\n${script}\n`)
+	chmodSync(path.join(dir, 'amp'), 0o755)
+	const saved = process.env.PATH
+	process.env.PATH = `${dir}:/usr/bin:/bin`
+	return {
+		calls: () => { try { return readFileSync(path.join(dir, 'calls'), 'utf8').trim().split('\n') } catch { return [] } },
+		restore: () => void (process.env.PATH = saved),
+	}
+}
+
+test('without a key in the environment, the one stored in the Amp account is used', async () => {
+	api = mockApi()
+	const amp = fakeAmp('echo account-key')
+	try {
+		const p = load({ SUPERMEMORY_AMP_ACCOUNT: 'on', SUPERMEMORY_API_URL: api.url, SUPERMEMORY_REPO_TAG: 'ns_test' })
+		await p.start(LONG)
+		expect(amp.calls()).toEqual(['secrets get SUPERMEMORY_API_KEY --user'])
+		expect(api.calls.length).toBeGreaterThan(0)
+		expect(api.calls.every((call) => call.auth === 'Bearer account-key')).toBe(true)
+		await p.commands.status!(p.ctx)
+		expect(p.notices.at(-1)).toContain('Key: your Amp account')
+		expect(p.notices.join() + p.logs.join()).not.toContain('account-key')
+	} finally {
+		amp.restore()
+	}
+})
+
+test('a key in the environment wins, and the Amp account is not asked', async () => {
+	api = mockApi()
+	const amp = fakeAmp('echo account-key')
+	try {
+		const p = load({ SUPERMEMORY_AMP_ACCOUNT: 'on', SUPERMEMORY_API_KEY: 'test-key', SUPERMEMORY_API_URL: api.url, SUPERMEMORY_REPO_TAG: 'ns_test' })
+		await p.start(LONG)
+		expect(amp.calls()).toEqual([])
+		expect(api.calls.every((call) => call.auth === 'Bearer test-key')).toBe(true)
+	} finally {
+		amp.restore()
+	}
+})
+
+test('an Amp account that gives no key leaves memory off, with a hint', async () => {
+	api = mockApi()
+	// As observed: a secret, a missing entry and a logged-out CLI all print to stderr and exit 1.
+	for (const script of ['echo "Error: SUPERMEMORY_API_KEY is a secret; secret values cannot be retrieved" >&2; exit 1', 'exit 1', 'echo; exit 0', 'sleep 20']) {
+		const amp = fakeAmp(script)
+		try {
+			const p = load({ SUPERMEMORY_AMP_ACCOUNT: 'on', SUPERMEMORY_API_URL: api.url })
+			await p.commands.status!(p.ctx)
+			expect(p.notices.at(-1), script).toContain('store it in your Amp account as an environment variable')
+		} finally {
+			amp.restore()
+		}
+	}
+	const off = fakeAmp('echo account-key')
+	try {
+		load({ SUPERMEMORY_AMP_ACCOUNT: 'off', SUPERMEMORY_API_URL: api.url })
+		expect(off.calls()).toEqual([])
+	} finally {
+		off.restore()
+	}
+	expect(api.calls).toHaveLength(0)
+}, 30_000)

@@ -16,7 +16,21 @@ Copy the `supermemory/` directory into one of these:
 - Your personal plugins, to use it everywhere: `amp clone user-plugins`, add the directory, commit and push. If that repository does not exist yet, create it with `git init`, add `https://ampcode.com/git/@<your-user-id>/-/plugins` as the remote (`amp plugins repositories` prints it), run `amp git-setup`, and push.
 - `~/.config/amp/plugins/`, to use it on this machine only.
 
-Then set `SUPERMEMORY_API_KEY`: as a secret in Amp's Secrets & Env Vars for orbs, and in the shell environment for the local CLI.
+Then give it your Supermemory API key. The plugin looks in the machine's environment first, then in your Amp account.
+
+- **Once, for every machine and orb:** store the key in your Amp account as an environment variable, not as a secret:
+
+  ```sh
+  amp secrets set SUPERMEMORY_API_KEY --user --env --data-file -   # paste the key, then Ctrl-D
+  ```
+
+  Orbs receive it as a variable. On your own machines the plugin fetches it with `amp secrets get` when it starts. Amp never gives back a secret, which is why it must be an environment variable: its value is then readable in Amp's settings and by any Amp CLI logged in as you.
+- **Or per machine, keeping it a secret:** store it as a secret in Amp's Secrets & Env Vars for orbs, and set `SUPERMEMORY_API_KEY` in the environment of each machine. On Windows, in PowerShell, then restart Amp:
+
+  ```powershell
+  $k = Read-Host "Supermemory API key" -AsSecureString
+  [Environment]::SetEnvironmentVariable("SUPERMEMORY_API_KEY", [Net.NetworkCredential]::new("", $k).Password, "User")
+  ```
 
 ## Settings
 
@@ -24,7 +38,8 @@ All settings are environment variables.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `SUPERMEMORY_API_KEY` | none | Required. `SUPERMEMORY_CC_API_KEY` also works. |
+| `SUPERMEMORY_API_KEY` | none | The key. `SUPERMEMORY_CC_API_KEY` also works. Without either, the plugin asks your Amp account. |
+| `SUPERMEMORY_AMP_ACCOUNT` | `true` | Set to `false` to never ask the Amp account for the key. |
 | `SUPERMEMORY_REPO_TAG` | none | Uses this namespace for every project. |
 | `SUPERMEMORY_RECALL` | `true` | Automatic recall. |
 | `SUPERMEMORY_CAPTURE` | `true` | Automatic saving. |
